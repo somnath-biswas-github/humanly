@@ -1,3 +1,4 @@
+import { waitForHealth } from "./smoke-health.mjs";
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +7,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const workspace = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const baseUrl = (process.env.HUMANLY_BASE_URL ?? "http://localhost:5000").replace(/\/$/, "");
+const baseUrl = (process.env.HUMANLY_BASE_URL ?? "http://127.0.0.1:5000").replace(/\/$/, "");
 const apiKey = process.env.HUMANLY_API_KEY;
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 
@@ -23,7 +24,7 @@ function run(command, args, options = {}) {
   return new Promise((resolveRun, rejectRun) => {
     const child = spawn(command, args, {
       cwd: workspace,
-      env: process.env,
+      env: { ...process.env, HUMANLY_BASE_URL: baseUrl },
       stdio: ["ignore", "pipe", "pipe"],
       ...spawnOptions,
     });
@@ -75,23 +76,6 @@ async function expectApiError(method, path, body, expectedStatus) {
     response.status === expectedStatus,
     `${method} ${path} returned ${response.status}, expected ${expectedStatus}: ${JSON.stringify(data)}`,
   );
-}
-
-async function waitForHealth() {
-  const deadline = Date.now() + 120_000;
-  let lastError = "no response";
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(`${baseUrl}/health`);
-      const health = await response.json();
-      if (response.ok && health.ready === true) return;
-      lastError = `status ${response.status}: ${JSON.stringify(health)}`;
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-    }
-    await sleep(1_000);
-  }
-  throw new Error(`Timed out waiting for ${baseUrl}/health: ${lastError}`);
 }
 
 async function waitForReport(runId) {
