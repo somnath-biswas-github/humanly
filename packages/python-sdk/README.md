@@ -8,7 +8,9 @@
 
 ---
 
-## Quickstart
+**Testing a Python agent?** Use the [LangGraph starter](../../examples/langgraph/README.md) or [connect an HTTP agent](../../docs/test-your-agent.md). Neither requires a Python SDK or a PyPI install. The examples below are for the experimental REST client only, not the adaptive runner.
+
+## Experimental REST client example
 
 ```python
 from humanly import HumanlyClient

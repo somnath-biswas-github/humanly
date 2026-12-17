@@ -5,6 +5,18 @@ Thank you for helping improve Humanly OSS.
 Please read the [Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities
 privately according to [SECURITY.md](SECURITY.md).
 
+## First contributions
+
+Start from `npm ci` and `npm run demo` on Node.js 20+. These tasks need no database or paid model. Check [open issues](https://github.com/somnath-biswas-github/humanly/issues) first, then describe your approach in a feature request or comment before starting. Include a reproducible check with your PR.
+
+| Opportunity | What to submit | How to verify |
+| --- | --- | --- |
+| Validate documentation JSON | Check complete JSON fences in `scripts/check-links.mjs`, reporting the file and line. Skip explicitly marked fragments. | A valid example passes and malformed JSON fails. |
+| Explain demo failures | Print the first failed check and report location without printing the transcript. | The faulty run identifies L4; exit codes stay unchanged. |
+| Add a booking example | Model a sandbox reservation that failed but was reported confirmed. | Show truthful, false and missing-evidence outcomes with local tests. |
+| Explain a customer correction | Add a two-turn example of correcting a delivery address using fictional data. | Show which turn supplies the new target and how to inspect the action binding. |
+| Document Python setup on Windows | Test the LangGraph instructions in PowerShell and add equivalent commands. | Record Python and Node versions and confirm all three local verdicts. |
+
 ## Repository structure
 
 ```text

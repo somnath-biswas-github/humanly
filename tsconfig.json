@@ -11,6 +11,6 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["src/**/*.ts", "scripts/behavioural-demo.ts", "scripts/adoption.test.ts"],
+  "include": ["src/**/*.ts", "scripts/behavioural-demo.ts", "scripts/adoption.test.ts", "scripts/typescript-demo.ts"],
   "exclude": ["node_modules", "dist", "packages"]
 }
