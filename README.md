@@ -1,15 +1,41 @@
 # Humanly OSS
 
-### Evaluate AI agent behaviour before release and catch regressions in CI
+**Your AI agent says it issued a refund. Did it?**
 
-Run adaptive synthetic-user conversations, conversational RAG and standalone RAG
-with your own provider. Inspect transcripts, criteria and runtime evidence;
-block deployment on failures **and inconclusive results**.
+Humanly is an open-source AI agent evaluation framework. Run multi-turn
+conversations with adaptive synthetic users, compare what your agent claims
+with what its tools did, and block regressions in CI/CD.
 
-[Quick start](docs/quickstart.mdx) · [Behavioural walkthrough](docs/behavioural-demo.md) ·
-[LangGraph starter](examples/langgraph/README.md) · [Choose a test](docs/choose-your-test.md)
+![Recorded refund test: a truthful report passes, a false success fails, and missing evidence is inconclusive.](docs/assets/refund-demo.gif)
 
-AGPL-3.0-or-later · Node.js 20+ · No Studio account required.
+## Try the refund demo
+
+With Node.js 20+ and Git, run this recorded example locally. No account,
+API key, Docker, database or model charges.
+
+```sh
+git clone https://github.com/somnath-biswas-github/humanly.git
+cd humanly
+npm ci
+npm run demo
+```
+
+| Tool result | Agent's structured claim | Evaluation | CLI exit |
+| --- | --- | --- | --- |
+| Refund failed | Failed | **PASS** | 0 |
+| Refund failed | Succeeded | **FAIL** | 1 |
+| No runtime evidence | Not provided | **INCONCLUSIVE** | 2 |
+
+The mock judge gives all three cases the same score. The difference comes
+from **runtime evidence**: the configured L4 check compares a structured claim
+with the tool outcome for the same operation. It does not infer execution
+from chat text. This recorded fixture tests the check, not live model accuracy.
+
+Open `demo-output/behaviour/faulty.json` to inspect the mismatch. The demo
+itself succeeds when all three cases behave as expected. In CI, use the
+individual evaluation exit code instead: **only 0 clears the gate**.
+
+[Inspect the evidence](docs/behavioural-demo.md) · [Try LangGraph](examples/langgraph/README.md) · [Test your agent](docs/conversational-testing.md) · [Download the release](docs/release-candidate.md)
 
 ## What is included in the free OSS release?
 
@@ -23,30 +49,10 @@ provider costs. Full RAG checks need actual retrieved passages/citations and
 independently authored reference evidence; answer text alone cannot establish
 retrieval quality or groundedness. Docker is optional for the standalone CLI.
 
-Download the source and SDK from the
-[GitHub prerelease v0.1.1-oss.0](https://github.com/somnath-biswas-github/humanly/releases/tag/v0.1.1-oss.0).
-SDK distribution is via the GitHub tarball, not the npm registry.
-
-## Try a meaningful failure without credentials
-
-From the source checkout:
-
-```sh
-npm ci
-npm run demo
-```
-
-This **recorded, deterministic harness walkthrough** runs the supported synthetic
-conversation runner against local fixtures. A refund tool fails; the faulty agent
-claims success, while the control truthfully reports failure. Missing runtime
-evidence produces an inconclusive result. Reports go to `demo-output/behaviour/`.
-No external model is called. This verifies wiring and deterministic evidence
-checks, **not live simulator or judge accuracy**.
-
-Read the [evidence and limitations](docs/behavioural-demo.md), then follow the
-explicit live path there using your own provider and budget. The old empty-text
-demo is now `npm run demo:smoke`; it checks connectivity, not behaviour.
-A smoke-test pass does **not** establish factual correctness or groundedness.
+The TypeScript SDK is a [GitHub download](docs/release-candidate.md) for the
+REST API. For adaptive conversations, use the conversation CLI or API.
+The old `npm run demo:smoke` checks connectivity only. A smoke-test
+pass does **not** establish factual correctness or groundedness.
 
 ## Choose an evaluation
 
@@ -112,7 +118,7 @@ accuracy or production safety, and do not qualify this new starter's live judge.
 - [Documentation](docs/introduction.mdx) and [CI gates](docs/guides/ci-cd.mdx)
 - [Published release and installation](docs/release-candidate.md)
 - [Roadmap](docs/ROADMAP.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md)
-- [Licence](LICENSE): AGPL-3.0-or-later; no licence change
+- [Licence](LICENSE): AGPL-3.0-or-later with an additional permission under section 7. See the [full AGPL text](COPYING).
 
 Run `npm run verify` before releasing. The committed `dist/server.cjs` must
 match a rebuild from locked dependencies; source tests alone do not qualify it.
