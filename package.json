@@ -34,6 +34,7 @@
     "check:bundle": "node scripts/check-bundle.mjs",
     "verify": "npm test && npm run check:bundle && npm run build && npm run check:links",
     "demo": "tsx scripts/behavioural-demo.ts",
+    "demo:typescript": "tsx scripts/typescript-demo.ts",
     "demo:smoke": "node scripts/demo.mjs",
     "test:adoption": "tsx --test scripts/adoption.test.ts",
     "prepare:candidate": "node scripts/prepare-candidate.mjs"

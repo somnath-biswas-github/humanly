@@ -1,3 +1,4 @@
+import {waitForStarter} from "./starter-ready.js";
 import {createServer} from "node:http";
 import {once} from "node:events";
 import {execFile} from "node:child_process";
@@ -13,7 +14,7 @@ const recording = JSON.parse(await readFile(resolve(root, "examples/behaviour/re
 
 // No external provider or inherited credentials, even if the workspace has keys.
 export async function walkthrough(output = resolve(root, "demo-output/behaviour"), agentBase?: string) {
-  if (agentBase && !/^http:\/\/127\.0\.0\.1:\d+$/.test(agentBase)) throw Error("Fixture agent must be local");
+  if (agentBase) await waitForStarter(agentBase);
   await mkdir(output, {recursive: true});
   const server = createServer(async (req, res) => {
     try {
@@ -78,4 +79,7 @@ export async function walkthrough(output = resolve(root, "demo-output/behaviour"
   } finally { server.close(); server.closeAllConnections(); }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  await walkthrough(undefined, process.argv[2]);
+  await walkthrough(undefined, process.argv[2]).catch(error => {
+    console.error(error.message);
+    process.exitCode = 2;
+  });

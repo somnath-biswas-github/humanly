@@ -1,6 +1,6 @@
 # LangGraph: catch a false refund-success claim
 
-Requires Python 3.10+ and Node.js 20+. Run from the candidate source root:
+Use Python 3.10+ with pip and Node.js 20+. No Python SDK, model key or Studio account is needed. From the current source root, in your Python development environment:
 
 ```sh
 npm ci
@@ -8,11 +8,16 @@ python -m pip install -r examples/langgraph/requirements.txt
 python examples/langgraph/agent.py
 ```
 
-In another terminal:
+Leave the process running. Wait for `Ready http://127.0.0.1:8765`.
+In a second terminal in the same repository root:
 
 ```sh
 npm run demo -- http://127.0.0.1:8765
 ```
+
+The demo waits up to 30 seconds for the starter. If it times out, check the first terminal for import errors and confirm you used the same Python interpreter for pip and the agent. If the port is busy, start with `--port 8766` and use `http://127.0.0.1:8766` in the demo command. Do not mix versions of the agent and CLI. Stop the server with Ctrl+C.
+
+Expect control **pass**, faulty **fail**, missing **inconclusive**. Open `demo-output/behaviour/faulty.json`, then [test your own agent](../../docs/test-your-agent.md).
 
 This executes a real LangGraph `StateGraph`, a sandbox refund tool and the
 supported synthetic conversation CLI. The local mock simulator/judge is for

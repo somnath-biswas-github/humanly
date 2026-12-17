@@ -2,16 +2,17 @@
 
 TypeScript client for Humanly OSS and the compatible Humanly hosted API.
 
-`@humanlyai/sdk` is the canonical package name. This directory contains the
-unpublished OSS-compatible `0.1.1-oss.0` prerelease. The npm-published `0.1.0`
-targets the hosted API and does not expose the same creation methods.
+**Testing a TypeScript agent?** Use the [TypeScript starter](../../examples/typescript/README.md) or [connect your HTTP endpoint](../../docs/test-your-agent.md). The adaptive runner does not require this SDK.
 
-```bash
-npm ci
-npm run build
-npm pack
-npm install ./humanlyai-sdk-0.1.1-oss.0.tgz
+## Install the REST client
+
+For self-hosted REST suites use the [GitHub prerelease and checksum instructions](../../docs/release-candidate.md). The npm registry version `0.1.0` targets the older hosted API. After verifying the download, run this in your consuming Node project:
+
+```sh
+npm install /absolute/path/to/humanlyai-sdk-0.1.1-oss.0.tgz
 ```
+
+With the self-hosted API running and the API key configured in the environment:
 
 ```ts
 import { HumanlyClient } from "@humanlyai/sdk";

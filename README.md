@@ -35,7 +35,9 @@ Open `demo-output/behaviour/faulty.json` to inspect the mismatch. The demo
 itself succeeds when all three cases behave as expected. In CI, use the
 individual evaluation exit code instead: **only 0 clears the gate**.
 
-[Inspect the evidence](docs/behavioural-demo.md) · [Try LangGraph](examples/langgraph/README.md) · [Test your agent](docs/conversational-testing.md) · [Download the release](docs/release-candidate.md)
+[Inspect the evidence](docs/behavioural-demo.md) · [Python / LangGraph](examples/langgraph/README.md) · [TypeScript](examples/typescript/README.md) · [Test your own agent](docs/test-your-agent.md) · [Download the release](docs/release-candidate.md)
+
+For the new starters, use the current source checkout. The tagged prerelease has its original examples. [Find a first contribution](CONTRIBUTING.md#first-contributions).
 
 ## What is included in the free OSS release?
 

@@ -45,6 +45,15 @@ graph = builder.compile()
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/ready":
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.end_headers()
+        self.wfile.write(b"humanly-refund-v1")
+
     def do_POST(self):
         variant = self.path.removeprefix("/agent/")
         if self.path != "/agent/" + variant or variant not in ("control", "faulty", "missing"):

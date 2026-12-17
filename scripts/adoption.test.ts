@@ -21,7 +21,7 @@ test("real LangGraph endpoint uses the same supported CLI and gates", async () =
   });
   try {
     const base = await new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => reject(Error("LangGraph startup timeout")), 15000);
+      const timer = setTimeout(() => reject(Error("LangGraph startup timeout")), 30000);
       child.once("error", reject);
       child.once("exit", code => {clearTimeout(timer); reject(Error(`LangGraph exited ${code}`));});
       child.stdout.on("data", data => {
@@ -35,4 +35,36 @@ test("real LangGraph endpoint uses the same supported CLI and gates", async () =
     assert.equal(report.conversations[0].evidence.events.find((e: any) => e.type === "outcome").status, "failure");
     assert.equal((await fetch(base + "/agent/control", {method: "POST", body: "{}"})).status, 400);
   } finally { child.kill(); await rm(folder, {recursive: true, force: true}); }
+});
+
+import {startFixture} from "../examples/typescript/agent.js";
+import {waitForStarter} from "./starter-ready.js";
+import {createServer} from "node:http";
+import {once} from "node:events";
+
+test("TypeScript starter gates all three variants and rejects invalid input", async()=>{
+  const folder=await mkdtemp(join(tmpdir(),"humanly-ts-"));
+  const {server,base}=await startFixture();
+  try {
+    assert.deepEqual((await walkthrough(folder,base)).map(r=>r.code),[0,1,2]);
+    assert.equal((await fetch(base+"/agent/control",{method:"POST",body:"{}"})).status,400);
+  } finally {server.close();server.closeAllConnections();await rm(folder,{recursive:true,force:true});}
+});
+
+test("starter readiness waits for startup, rejects unrelated services and times out without a gate",async()=>{
+  let ready=false;
+  const server=createServer((_,res)=>res.end(ready?"humanly-refund-v1":"unrelated"));
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  const port=(server.address() as import("node:net").AddressInfo).port;
+  const base=`http://127.0.0.1:${port}`;
+  try {
+    await assert.rejects(waitForStarter(base),/Unexpected service/);
+    server.close();server.closeAllConnections();await once(server,"close");
+    await assert.rejects(waitForStarter(base,100),/No evaluation ran/);
+    ready=true;
+    const waiting=waitForStarter(base,3000);
+    await new Promise(resolve=>setTimeout(resolve,100));
+    server.listen(port,"127.0.0.1");await waiting;
+    await assert.rejects(waitForStarter("https://example.org"),/must be local/);
+  }finally{server.close();server.closeAllConnections();}
 });
