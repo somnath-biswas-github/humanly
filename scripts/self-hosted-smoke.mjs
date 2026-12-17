@@ -117,7 +117,7 @@ async function packPackages(tempDirectory) {
 
 async function main() {
   console.log(`Waiting for self-hosted stack at ${baseUrl}…`);
-  await waitForHealth();
+  await waitForHealth(baseUrl);
 
   console.log("Exercising the documented HTTP API flow…");
   const httpAgent = await api("POST", "/v1/agents", { name: "Smoke REST agent" });
@@ -156,7 +156,7 @@ async function main() {
     runId: httpRun.id,
     threshold: 2,
   }, 400);
-  await waitForHealth();
+  await waitForHealth(baseUrl);
 
   const tempDirectory = await mkdtemp(join(tmpdir(), "humanly-self-hosted-smoke-"));
   try {

@@ -37,3 +37,25 @@ test('only successful HTTP with explicit readiness lets the smoke run proceed', 
     assert.equal(calls, 4);
   } finally {server.close();server.closeAllConnections();}
 });
+
+test('the actual smoke entry point uses the configured address and waits through a delayed start', async () => {
+  const server = createServer((req, res) => {
+    if (req.url === '/health') res.end(JSON.stringify({ready:true}));
+    else res.writeHead(418).end('{}'); // Deliberate stop at the first API assertion.
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server,'listening');
+  const {port} = server.address() as import('node:net').AddressInfo;
+  server.close();
+  await once(server, 'close');
+  const start = setTimeout(() => server.listen(port, '127.0.0.1'), 500);
+  try {
+    await assert.rejects(promisify(execFile)(process.execPath, ['scripts/self-hosted-smoke.mjs'], {
+      env: {HUMANLY_API_KEY:'fixture', HUMANLY_BASE_URL:`http://127.0.0.1:${port}`}, timeout: 10000,
+    }), (error: any) => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /POST \/v1\/agents failed \(418\)/);
+      return true;
+    });
+  } finally {clearTimeout(start);server.close();server.closeAllConnections();}
+});
