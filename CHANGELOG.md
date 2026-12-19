@@ -8,6 +8,10 @@ All notable changes to Humanly OSS are documented here. The format follows
 
 ### Added
 
+- Conversation agent requests include `maxTurns` and `mayEndEarlier`. Adaptive
+  workflow checks accept `end` on every reply (the last is authoritative) and
+  still fail a completion contradicted by later state or unfinished actions.
+  Scripted workflow semantics are unchanged. Pre-flight explains both.
 - Standalone RAG API and CLI with configurable OpenAI-compatible judge provider,
   source recall, semantic findings, strict evidence handling and fail-closed gates.
   No Studio account or hosted Humanly service is required.
@@ -16,6 +20,33 @@ All notable changes to Humanly OSS are documented here. The format follows
 
 ### Fixed
 
+- Conversation judge reliability (third tester's reports): reports now carry
+  `judgeFlags`, separate from agent failures. `judge_contradicts_transcript`
+  catches explanations claiming something is missing that the reply contains;
+  `grounding_unverifiable` marks grounding criteria in runs without retrieval
+  evidence; `consent_not_addressed` marks an ignored follow-up refusal. Flagged
+  criteria keep their score but cannot pass. Judge instructions now cover
+  explicit refusals and consent. Pre-flight warns about grounding criteria
+  without per-turn RAG checks.
+- Providers without strict JSON-schema output, such as DeepSeek, can now be used
+  without a proxy. Opt in with `CONVERSATION_MODEL_JSON_MODE=json_object` and
+  `RAG_JUDGE_JSON_MODE=json_object`: the schema is sent in the instructions and
+  every reply is validated locally against the same schema, failing closed.
+  There is no automatic downgrade. Strict-mode rejections show a hint naming the
+  setting. Optional `CONVERSATION_MODEL_JSON_REPAIR_RETRIES` (1 or 2) is bounded
+  and counted against `maxModelCalls`. Reports record `jsonMode` or
+  `judgeJsonMode`. DeepSeek and OpenRouter examples are in the
+  [agent request contract](docs/agent-request-contract.md).
+- External evaluation feedback (24 Nov 2026): a wrong inline citation that resolved
+  to a retrieved chunk could pass. An advisory citation-support check now makes such
+  a turn inconclusive (`citation_support_unconfirmed`). Provider failures now report
+  the HTTP status and provider error code instead of a generic message. Malformed RAG
+  evidence on one turn no longer stops later turns. The conversation CLI prints its
+  usage line again. Judges without retrieved passages can no longer return
+  passage-cited claims, and invalid diagnostics have their own error code.
+- Added `conversation check` (free pre-flight), opt-in
+  `CONVERSATION_MODEL_RATE_LIMIT_RETRIES` for HTTP 429, OpenRouter setup notes and a
+  single [agent request contract](docs/agent-request-contract.md).
 - Conversational RAG judge payloads now number every transcript message and
   current-turn passage explicitly (`messageIndex`, `sourceIndex`). Previously the
   judge could count messages from zero, and every conversational RAG run became

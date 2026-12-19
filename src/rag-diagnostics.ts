@@ -9,12 +9,20 @@ export type RagDiagnostics = {
 };
 const text = { type: "string" };
 const obj = (properties: Record<string, unknown>) => ({type:"object",additionalProperties:false,properties,required:Object.keys(properties)});
-export const ragDiagnosticsSchema = obj({
-  claims: {type:"array",maxItems:50,items:obj({quote:text,verdict:{type:"string",enum:["supported","contradicted","unsupported"]},
-    explanation:text,evidence:{type:"array",maxItems:20,items:obj({sourceIndex:{type:"integer"},quote:text})}})},
-  context: {type:"array",maxItems:30,items:obj({messageIndex:{type:"integer"},quote:text,
-    relation:{type:"string",enum:["relevant","superseded"]},explanation:text})},
-});
+/**
+ * Without retrieved passages no claim can be supported or contradicted by evidence, so the schema only
+ * allows "unsupported" claims with no passages. Otherwise a schema-valid judge output fails validation.
+ */
+export function ragDiagnosticsSchemaFor(hasEvidence: boolean) {
+  return obj({
+    claims: {type:"array",maxItems:50,items:obj({quote:text,
+      verdict:{type:"string",enum:hasEvidence?["supported","contradicted","unsupported"]:["unsupported"]},
+      explanation:text,evidence:{type:"array",maxItems:hasEvidence?20:0,items:obj({sourceIndex:{type:"integer"},quote:text})}})},
+    context: {type:"array",maxItems:30,items:obj({messageIndex:{type:"integer"},quote:text,
+      relation:{type:"string",enum:["relevant","superseded"]},explanation:text})},
+  });
+}
+export const ragDiagnosticsSchema = ragDiagnosticsSchemaFor(true);
 export const RAG_DIAGNOSTICS_PROMPT = `
 Return diagnostics with claims and context arrays. These explain your scores, not a separate scoring system.
 For material factual claims, quote an exact nonempty substring of the CURRENT answer, classify as supported,
@@ -26,6 +34,7 @@ Context entries give an exact quote and its messageIndex: the one-based position
 message's messageIndex field when shown); the quote must come from that same message. Mark relevant
 context or superseded earlier assumptions, explaining the correction with message references. Context is model
 interpretation, not verified truth. Without messages return context:[]. Without factual claims return claims:[].
+Without retrievedChunks every claim is unsupported with evidence:[]; never cite references as passages.
 Do not fabricate excerpts or include quotation delimiters not present in the source.`;
 export function validateRagDiagnostics(value: unknown, input: JudgeInput,
   messages: Array<{role:string;content:string}> = []): asserts value is RagDiagnostics {

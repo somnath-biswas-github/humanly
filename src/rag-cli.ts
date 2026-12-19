@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { runRagSuite } from "./rag.js";
 import { configuredRagJudge } from "./rag-judge.js";
+import { jsonModeFromEnvironment } from "./json-mode.js";
 import { ragExample } from "./rag-example.js";
 import { postJsonToConnector } from "./connector-http.js";
 import { draftPersonaRag, approvePersonaRagDraft, generatePersonaRag } from "./persona-rag.js";
@@ -31,9 +32,10 @@ async function main() {
     throw new Error("Usage: rag example [fixed|faulty] | evaluate bundle.json [report.json] | run suite.json https://agent/chat [report.json]");
   }
   const input = JSON.parse(await readFile(path, "utf8"));
+  const jsonMode = jsonModeFromEnvironment("RAG_JUDGE_JSON_MODE");
   const judge = configuredRagJudge();
   const report = await runRagSuite({
-    suite: mode === "run" ? input : input.suite, judge, runId: randomUUID(),
+    suite: mode === "run" ? input : input.suite, judge, runId: randomUUID(), jsonMode,
     ...(mode === "evaluate" ? { observations: input.observations } : {
       invoke: async (request: unknown) => {
         const response = await postJsonToConnector({
@@ -48,6 +50,8 @@ async function main() {
   });
   await writeFile((mode === "evaluate" ? target : output) ?? "rag-report.json", JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
+  if (report.cases.some(c => c.errors.includes("judge_structured_output_unsupported")))
+    console.error("The judge provider rejected strict JSON-schema output. If it supports JSON object mode, set RAG_JUDGE_JSON_MODE=json_object.");
   process.exitCode = report.status === "pass" ? 0 : report.status === "fail" ? 1 : 2;
 }
 main().catch(error => { console.error(error.message); process.exitCode = 2; });

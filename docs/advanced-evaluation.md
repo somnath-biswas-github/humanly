@@ -82,7 +82,7 @@ still exercises the intended question. This is not automatic reference generatio
 The Run Tests editor can apply/remove a plan and save it with the existing test
 set. Metadata is disabled/zero-weight and does not alter saved criterion weights.
 Plans use the existing authenticated run, persistence, reservation and settlement
-path. Managed OpenAI judging/routing uses gpt-4o, matching the OSS conversational default; no standalone OSS credential is used.
+path. Studio managed OpenAI uses Option C (`gpt-6.2-sol` for judging, `gpt-6.1-terra` for simulation/routing); standalone OSS defaults to `gpt-4o` (with `CONVERSATION_MODEL` overrides) and no standalone OSS credential is used by Studio.
 Additional provider and agent usage is accumulated in the existing ledger path.
 Selected Studio criteria become versioned rubric metrics in this opt-in path
 (80 threshold, required exposure); this is not identical legacy score semantics.

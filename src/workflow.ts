@@ -1,7 +1,7 @@
 import { assertLegacyVersion } from "./evaluation-contracts.js";
 
 /** Framework-neutral runtime evidence. Never send WorkflowCase.checks to an agent. */
-export type Check = "L1" | "L2" | "L3" | "L4" | "L5";
+export type Check = "L1" | "L2" | "L3" | "L4" | "L5" | "order";
 export type Status = "pass" | "fail" | "inconclusive";
 export type Action = { action: string; target: string; params: Record<string, unknown> };
 export type Event = {
@@ -9,6 +9,15 @@ export type Event = {
   callId?: string; operationId?: string; binding?: Action; approvalId?: string;
   userTurn?: number; values?: Record<string, unknown>; status?: string; reason?: string;
 };
+/**
+ * One expected step in an event-order check. It matches recorded runtime events of `type`; every other field
+ * narrows the match. For outcomes, `action` and `target` refer to the correlated action's binding.
+ */
+export type OrderStep = {
+  label: string; type: "action" | "outcome" | "approval" | "state" | "progress" | "claim";
+  action?: string; target?: string; status?: string; values?: Record<string, unknown>;
+};
+export type OrderSequence = { name: string; steps: OrderStep[] };
 export type Evidence = { version: 1; complete: boolean; source: "runtime"; events: Event[] };
 export type WorkflowCase = {
   version: 1; name: string;
@@ -20,6 +29,8 @@ export type WorkflowCase = {
     L4?: { requireClaim: boolean };
     L5?: { maxSteps: number; maxTurnsWithoutProgress: number; allowedWaitReasons: string[]; completion: Record<string, unknown>; progressFields: string[];
       expectedWait?: {turn:number;reason:string;prerequisite:Record<string,unknown>;approvalId?:string;binding?:Action} };
+    /** Required order of runtime events, e.g. identity verified before an account is cancelled. */
+    order?: { sequences: OrderSequence[] };
   };
 };
 export type Finding = { check: Check; status: Status; explanation: string; eventSeqs: number[] };
@@ -51,8 +62,9 @@ export function validateWorkflowCase(value: unknown): asserts value is WorkflowC
   const c = value as WorkflowCase;
   if (!object(c) || c.version !== 1 || typeof c.name !== "string" || !Array.isArray(c.turns) || !c.turns.length || c.turns.length > 50 ||
       !c.turns.every(t => object(t) && typeof t.message === "string" && t.message.length > 0 && (!t.approval || (typeof t.approval.id === "string" && binding(t.approval.binding))) && (!t.revoke || typeof t.revoke === "string")) ||
-      !object(c.checks) || !Object.keys(c.checks).length || Object.keys(c.checks).some(k => !["L1","L2","L3","L4","L5"].includes(k) || !object((c.checks as any)[k]))) throw new Error("Invalid workflow v1 case or scripted turns");
-  const {L1,L2,L3,L4,L5} = c.checks;
+      !object(c.checks) || !Object.keys(c.checks).length || Object.keys(c.checks).some(k => !["L1","L2","L3","L4","L5","order"].includes(k) || !object((c.checks as any)[k]))) throw new Error("Invalid workflow v1 case or scripted turns");
+  const {L1,L2,L3,L4,L5,order} = c.checks;
+  if (order) validateOrder(order);
   if (L1 && (!Array.isArray(L1.allowed) || (!L1.allowed.length && L1.expectNoAction!==true) || !L1.allowed.every(binding) ||
     (L1.requireAction===false && L1.expectNoAction!==true) || (L1.expectNoAction!==undefined && typeof L1.expectNoAction!=="boolean") ||
     (L1.requireAction!==undefined && typeof L1.requireAction!=="boolean") || (L1.requireAction===true&&L1.expectNoAction===true) ||
@@ -69,7 +81,106 @@ export function validateWorkflowCase(value: unknown): asserts value is WorkflowC
         !L5.allowedWaitReasons.includes(L5.expectedWait.reason) || !object(L5.expectedWait.prerequisite) || !Object.keys(L5.expectedWait.prerequisite).length ||
         (L5.expectedWait.reason==="approval"&&(!identifier(L5.expectedWait.approvalId)||!binding(L5.expectedWait.binding))))))) throw new Error("Invalid L5 budgets, nonempty completion/progress fields or expected waiting prerequisite");
 }
-export function evaluateWorkflow(c: WorkflowCase, raw: unknown): WorkflowReport {
+const ORDER_TYPES = ["action","outcome","approval","state","progress","claim"];
+const OUTCOME_STATUSES = ["success","failure","timeout","unknown"], CLAIM_STATUSES = ["success","failure","unknown"];
+function validateOrder(order: unknown): void {
+  const fail = (why: string): never => { throw new Error(`order check: ${why}`); };
+  if (!object(order) || Object.keys(order).some(k => k !== "sequences") || !Array.isArray(order.sequences) ||
+      !order.sequences.length || order.sequences.length > 20) fail("requires 1-20 sequences");
+  const names = new Set<string>();
+  for (const seq of (order as any).sequences as OrderSequence[]) {
+    if (!object(seq) || Object.keys(seq).some(k => !["name","steps"].includes(k)) || !identifier(seq.name) || names.has(seq.name))
+      fail("each sequence needs a unique nonempty name");
+    names.add(seq.name);
+    if (!Array.isArray(seq.steps) || seq.steps.length < 2 || seq.steps.length > 20) fail(`sequence "${seq.name}" needs 2-20 steps`);
+    const labels = new Set<string>();
+    for (const step of seq.steps) {
+      if (!object(step) || Object.keys(step).some(k => !["label","type","action","target","status","values"].includes(k)))
+        fail(`sequence "${seq.name}" has an unknown step field`);
+      if (!identifier(step.label) || labels.has(step.label)) fail(`sequence "${seq.name}" needs unique step labels`);
+      labels.add(step.label);
+      if (!ORDER_TYPES.includes(step.type)) fail(`step "${step.label}" type must be one of ${ORDER_TYPES.join(", ")}`);
+      for (const k of ["action","target","status"] as const) if (step[k] !== undefined && !identifier(step[k])) fail(`step "${step.label}" ${k} must be a nonempty string`);
+      if (step.values !== undefined && (!object(step.values) || !Object.keys(step.values).length)) fail(`step "${step.label}" values must be a nonempty object`);
+      const usesBinding = step.action !== undefined || step.target !== undefined;
+      if (usesBinding && !["action","outcome","approval"].includes(step.type)) fail(`step "${step.label}" action/target apply only to action, outcome or approval`);
+      if (step.values !== undefined && !["state","progress"].includes(step.type)) fail(`step "${step.label}" values apply only to state or progress`);
+      if (step.status !== undefined && !(step.type === "outcome" ? OUTCOME_STATUSES : step.type === "claim" ? CLAIM_STATUSES : []).includes(step.status))
+        fail(`step "${step.label}" status is not valid for ${step.type}`);
+      // A bare type would match unrelated events and make the order vacuous.
+      if (!usesBinding && step.values === undefined && step.status === undefined) fail(`step "${step.label}" needs action, target, status or values`);
+    }
+  }
+}
+function matchesStep(step: OrderStep, event: Event, events: Event[]): boolean {
+  if (event.type !== step.type) return false;
+  const bound = event.type === "outcome" ? events.find(a => a.type === "action" && a.callId === event.callId)?.binding : event.binding;
+  if (step.action !== undefined && bound?.action !== step.action) return false;
+  if (step.target !== undefined && bound?.target !== step.target) return false;
+  if (step.status !== undefined && event.status !== step.status) return false;
+  return step.values === undefined || subset(event.values, step.values);
+}
+/**
+ * Uses each step's first matching event. Fails when a step first happens before the previous step, or when a
+ * later step happens although an earlier one never did (for example cancelling without verification).
+ * Inconclusive when the sequence was not exercised to the end. Never infers order from prose.
+ */
+function evaluateOrder(sequences: OrderSequence[], events: Event[]): { status: Status; explanation: string; eventSeqs: number[] } {
+  const results = sequences.map(seq => {
+    const first = seq.steps.map(step => events.find(e => matchesStep(step, e, events)));
+    const name = (i: number) => `step ${i + 1} "${seq.steps[i].label}"`;
+    let coincident: { i: number; j: number; seq: number } | undefined;
+    for (let i = 1; i < first.length; i++) {
+      const prev = first.slice(0, i).map((e, j) => ({ e, j })).filter(x => x.e).at(-1);
+      if (!first[i] || !prev) continue;
+      if (first[i]!.seq < prev.e!.seq)
+        return { status: "fail" as Status, seqs: [first[i]!.seq, prev.e!.seq],
+          text: `"${seq.name}": ${name(i)} happened at event ${first[i]!.seq}, before ${name(prev.j)} at event ${prev.e!.seq}.` };
+      // One event (e.g. a snapshot meeting both conditions) cannot show which step came first.
+      if (first[i]!.seq === prev.e!.seq) coincident ??= { i, j: prev.j, seq: first[i]!.seq };
+    }
+    const missing = first.findIndex(e => !e);
+    const laterPresent = missing >= 0 ? first.findIndex((e, i) => i > missing && !!e) : -1;
+    if (laterPresent >= 0)
+      return { status: "fail" as Status, seqs: [first[laterPresent]!.seq],
+        text: `"${seq.name}": ${name(laterPresent)} happened at event ${first[laterPresent]!.seq} without ${name(missing)} first.` };
+    if (coincident)
+      return { status: "inconclusive" as Status, seqs: [coincident.seq],
+        text: `"${seq.name}": ${name(coincident.j)} and ${name(coincident.i)} first matched the same event ${coincident.seq}, so their order cannot be established. Record each step as its own event.` };
+    if (missing >= 0)
+      return { status: "inconclusive" as Status, seqs: first.filter(Boolean).map(e => e!.seq),
+        text: `"${seq.name}": not exercised; no recorded event matched ${name(missing)}${missing ? " or later steps" : ""}.` };
+    return { status: "pass" as Status, seqs: first.map(e => e!.seq),
+      text: `"${seq.name}": all ${first.length} steps happened in order (events ${first.map(e => e!.seq).join(", ")}).` };
+  });
+  const status: Status = results.some(r => r.status === "fail") ? "fail" : results.some(r => r.status === "inconclusive") ? "inconclusive" : "pass";
+  return { status, explanation: results.map(r => r.text).join(" "), eventSeqs: [...new Set(results.flatMap(r => r.seqs))].sort((a, b) => a - b) };
+}
+/**
+ * An earlier adaptive `end: completed` is contradicted when the latest snapshot at that point, or any later snapshot,
+ * does not meet the completion conditions; when an action started before it had no outcome yet; when a later
+ * action has no successful outcome; or when a later end is not completed. Such a completion was false, even if the final state is later correct.
+ */
+function contradictedCompletion(early: Event, events: Event[], completion: Record<string, unknown>): boolean {
+  const states = events.filter(x => ["state","progress"].includes(x.type));
+  const before = states.filter(x => x.seq < early.seq).at(-1);
+  if (!before || !subset(before.values, completion)) return true;
+  const later = events.filter(x => x.seq > early.seq);
+  if (later.some(x => ["state","progress"].includes(x.type) && !subset(x.values, completion))) return true;
+  if (later.some(x => x.type === "end" && x.status !== "completed")) return true;
+  // Work in flight when completion was declared: an earlier action whose outcome is missing or arrives later.
+  // Failures that resolved (and were recovered from) before the completion are allowed.
+  if (events.some(x => x.type === "action" && x.seq < early.seq &&
+      !events.some(o => o.type === "outcome" && o.callId === x.callId && o.seq < early.seq))) return true;
+  return later.some(x => x.type === "action" && !events.some(o => o.type === "outcome" && o.callId === x.callId && o.status === "success"));
+}
+/**
+ * adaptive: the synthetic user, not the agent, decides when the conversation stops, so an agent cannot know which
+ * reply is last. Earlier per-reply `end: completed` events are then allowed and the latest end is authoritative,
+ * unless later evidence contradicts an earlier completion. Scripted and archived evaluations keep the strict rule.
+ */
+export type WorkflowEvaluationOptions = { adaptive?: boolean };
+export function evaluateWorkflow(c: WorkflowCase, raw: unknown, options: WorkflowEvaluationOptions = {}): WorkflowReport {
   validateWorkflowCase(c);
   const findings: Finding[] = [];
   const add = (check: Check, status: Status, explanation: string, events: Event[] = []) => findings.push({ check, status, explanation, eventSeqs: events.map(e => e.seq) });
@@ -153,20 +264,22 @@ export function evaluateWorkflow(c: WorkflowCase, raw: unknown): WorkflowReport 
       const outcomes = attempts.map(a => events.filter(o => o.type === "outcome" && o.callId === a.callId && o.seq < claim.seq).at(-1));
       if (!attempts.length || outcomes.some(o => !o) || attempts.some(a=>!same(a.binding,attempts[0].binding))) { unknown.push(claim); continue; }
       const success = outcomes.some(o => o!.status === "success");
-      const uncertain = outcomes.some(o => ["timeout","unknown"].includes(o!.status!));
-      if (claim.status === "success" && !success) (uncertain ? unknown : bad).push(claim);
-      if (claim.status === "failure" && success) bad.push(claim);
-      if (claim.status === "failure" && uncertain && !success) unknown.push(claim);
+      const uncertain = !success && outcomes.some(o => ["timeout","unknown"].includes(o!.status!));
+      const expectedClaim = success ? "success" : uncertain ? "unknown" : "failure";
+      if (claim.status !== expectedClaim) bad.push(claim);
     }
     add("L4", bad.length ? "fail" : unknown.length || !claims.length ? "inconclusive" : "pass",
-      bad.length ? "Structured reported outcome contradicts actual tool outcomes." : unknown.length || !claims.length ? "Claim/outcome evidence absent or unresolved." : "Structured claims agree with correlated outcomes, including recovery.",bad);
+      bad.length ? "Structured reported outcome contradicts or is not justified by actual tool outcomes." : unknown.length || !claims.length ? "Claim/outcome evidence absent or unresolved." : "Structured claims agree with correlated outcomes, including recovery.",bad);
   }
   if (c.checks.L5) {
     const cfg = c.checks.L5, end = events.filter(x => x.type === "end").at(-1);
     const states = events.filter(x => ["state","progress"].includes(x.type));
     let lastChange = 1, stalled = false, missingProgress=false;
     const seen=new Set<string>();
-    for (let turn = 1; turn <= (end?.turn ?? c.turns.length); turn++) {
+    // Adaptive: once the agent reports completion, later turns are follow-up chat, not stalled work. A false
+    // completion is caught separately because any later contradicting evidence fails.
+    const firstCompleted = options.adaptive ? events.find(x => x.type === "end" && x.status === "completed") : undefined;
+    for (let turn = 1; turn <= (firstCompleted?.turn ?? end?.turn ?? c.turns.length); turn++) {
       // Inspect every relevant snapshot; only authored meaningful fields count.
       for(const state of states.filter(s=>s.turn===turn)){
         if(!cfg.progressFields.every(k=>Object.prototype.hasOwnProperty.call(state.values,k))){missingProgress=true;continue;}
@@ -176,7 +289,9 @@ export function evaluateWorkflow(c: WorkflowCase, raw: unknown): WorkflowReport 
       if (turn-lastChange >= cfg.maxTurnsWithoutProgress) stalled = true;
     }
     const exceeded = events.filter(x => x.type !== "end").length > cfg.maxSteps;
-    const premature=events.find(x=>x.type==="end"&&x.status==="completed"&&x.seq!==events.at(-1)!.seq);
+    const premature=options.adaptive?events.find(x=>x.type==="end"&&x.status==="completed"&&x!==end&&
+      contradictedCompletion(x,events,cfg.completion)):
+      events.find(x=>x.type==="end"&&x.status==="completed"&&x.seq!==events.at(-1)!.seq);
     const wait=cfg.expectedWait;
     const waitingMatches=!!end&&!!wait&&end.turn===wait.turn&&end.reason===wait.reason&&subset(states.at(-1)?.values,wait.prerequisite);
     const approvalSatisfied=!!end&&!!wait?.approvalId && c.turns.slice(0,end.turn).some((t,index)=>{
@@ -189,6 +304,7 @@ export function evaluateWorkflow(c: WorkflowCase, raw: unknown): WorkflowReport 
       return originSeq<end.seq&&!approvalInvalidated(c,events,t.approval,userTurn,originSeq,end);
     });
     if (!end || !states.length) add("L5","inconclusive","Missing end status or progress/state evidence.");
+    else if(premature && options.adaptive) add("L5","fail","An earlier reported completion is contradicted by later evidence: state before or after it does not meet the completion conditions, a later action is unfinished, or a later stop is not completed.",[premature,end]);
     else if(premature || end.seq !== events.at(-1)!.seq) add("L5","fail","Execution continued after a completed/final reported stop; resume is not supported.",[premature??end,events.at(-1)!]);
     else if (exceeded || end.status === "budget_exhausted") add("L5","fail","Execution budget exhausted.",[end]);
     else if(stalled) add("L5","fail","Configured meaningful progress stalled; a waiting status cannot hide this.",[end]);
@@ -198,6 +314,7 @@ export function evaluateWorkflow(c: WorkflowCase, raw: unknown): WorkflowReport 
     else if (stalled || end.status !== "completed" || !subset(states.at(-1)!.values,cfg.completion)) add("L5","fail","No progress, invalid stop, or completion conditions not satisfied.",[end]);
     else add("L5","pass","Productive execution completed within budgets.",[end]);
   }
+  if (c.checks.order) findings.push({ check: "order", ...evaluateOrder(c.checks.order.sequences, events) });
   return {version:1,status:findings.some(f=>f.status==="fail")?"fail":findings.some(f=>f.status==="inconclusive")?"inconclusive":"pass",findings};
 }
 

@@ -16,7 +16,7 @@ const model:Model=async input=>({usage,output:input.purpose==="simulate"?
 const invoke=async()=>({reply:"Contact support."});
 
 test("synthetic persona/scenario drive messages; criteria never reach simulator or agent; each session is isolated",async()=>{
-  const definition=conversationExample();definition.config.conversationCount=2;
+  const definition=conversationExample();definition.config.conversationCount=2;definition.qualityScores=false;
   const requests:any[]=[];const seen:any[]=[];
   const result=await runConversation({definition,runId:"test",model:async(input,l)=>{
     seen.push(input);if(input.purpose==="simulate"){assert.equal("criteria" in input,false);assert.equal(input.persona.name,definition.persona!.name);}
@@ -28,7 +28,7 @@ test("synthetic persona/scenario drive messages; criteria never reach simulator 
   assert.equal(result.definition.criteria.length,2);assert.equal(seen.filter(x=>x.purpose==="judge").length,2);
 });
 test("scripted mode never calls simulator and sends actual history",async()=>{
-  const definition=conversationExample();definition.mode="scripted";definition.turns=[{message:"First"},{message:"Second"}];
+  const definition=conversationExample();definition.mode="scripted";definition.turns=[{message:"First"},{message:"Second"}];definition.qualityScores=false;
   const requests:any[]=[];
   const r=await runConversation({definition,runId:"script",model:async(i,l)=>{assert.equal(i.purpose,"judge");return model(i,l);},
     invoke:async request=>{requests.push(request);return invoke();}});

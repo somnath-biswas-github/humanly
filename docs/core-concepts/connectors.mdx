@@ -8,7 +8,10 @@ description: How Humanly OSS reaches an HTTP AI agent
 An AgentConnector stores the endpoint and optional forwarding authentication
 for an AI agent.
 
-Humanly sends a POST body with:
+The [agent request and response contract](../agent-request-contract.md) is the
+single reference for every runner's request fields, RAG and workflow evidence,
+and the free pre-flight check. The connector smoke check (`POST /v1/runs`)
+sends a POST body with:
 
 ```json
 {

@@ -38,7 +38,9 @@ Expected import result: `function`. No provider or API call is made.
 Use the downloaded SDK tarball, not an npm registry version. npm remains the
 local dependency/package installation tool; registry publication is not required.
 
-## Published payload
+## Published on GitHub
+
+No registry publication or dist-tag change is planned for this prerelease.
 
 | Artifact | Contents |
 | --- | --- |

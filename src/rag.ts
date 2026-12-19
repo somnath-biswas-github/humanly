@@ -1,5 +1,8 @@
+import { validateJsonMode, type JsonMode } from "./json-mode.js";
 import { extractAgentResponse } from "./evaluator.js";
 import { ragIssues, type DiagnosticIssue } from "./rag-diagnostics.js";
+import { ProviderError } from "./provider-errors.js";
+import { citationSupportWarnings, describeCitationSupportWarning, CITATION_SUPPORT_LIMITS } from "./citation-support.js";
 import {
   defaultThresholds, object, RagJudgeError, validateAssessment, validateObservation, validateSuite,
   type RagSuite, type RagCase, type Observation, type Judge, type Metric, type Finding,
@@ -10,7 +13,7 @@ export type InvokeAgent = (request: AgentRequest) => Promise<unknown>;
 type Check = { state: "available" | "unavailable" | "not_applicable"; score: number | null; threshold: number; explanation: string; findings: string[] };
 export type CaseReport = {
   caseId: string; status: "pass" | "fail" | "inconclusive"; failures: string[]; errors: string[];
-  checks: Partial<Record<Metric | "citationIdentity", Check>>;
+  checks: Partial<Record<Metric | "citationIdentity" | "citationSupport", Check>>;
   missingExpectedSourceIds: string[]; matchedExpectedSourceIds: string[];
   observation?: Observation; judge?: Awaited<ReturnType<Judge>>;
   usage?: Awaited<ReturnType<Judge>>["usage"];
@@ -101,25 +104,38 @@ export async function evaluateRag(
       });
       check("citationIdentity", invalid.length ? 0 : 100, "Each citation must uniquely resolve to retrieved evidence.",
         invalid.map(x => JSON.stringify(x)));
+      // Advisory mechanical check: it can make a passing case inconclusive, never pass or fail it.
+      const support = citationSupportWarnings(observation);
+      report.checks.citationSupport = { state: "available", score: support.length ? Math.round(100 * Math.min(...support.map(w => w.overlap))) : null,
+        threshold: Math.round(CITATION_SUPPORT_LIMITS.weakOverlap * 100),
+        explanation: support.length ? "Cited text has little word overlap with its cited passage. Review whether the citation supports it."
+          : "Text before each inline citation marker overlaps its cited passage, or no inline markers were found.",
+        findings: support.map(describeCitationSupportWarning) };
     }
   } catch (error) {
     // Never serialize provider bodies/credentials into reports.
     if (error instanceof RagJudgeError) {
-      report.errors.push(error.code);
+      report.errors.push(error.code, ...(error.detail ? [error.detail] : []));
       report.usage = error.usage;
+    } else if (error instanceof ProviderError) {
+      report.errors.push(`judge_http_${error.failure.status}${error.failure.code ? `_${error.failure.code}` : ""}`);
     } else report.errors.push(phase === "observation" ? "Invalid or missing observation evidence." :
       "Judge unavailable, transport blocked or invalid judge output.");
   }
-  report.status = report.errors.length ? "inconclusive" : report.failures.length ? "fail" : "pass";
-  report.issues = ragIssues(report);
+  const unconfirmedCitations = !!report.checks.citationSupport?.findings.length;
+  report.status = report.errors.length ? "inconclusive" : report.failures.length ? "fail" : unconfirmedCitations ? "inconclusive" : "pass";
+  report.issues = [...ragIssues(report), ...(unconfirmedCitations ? [{ category: "insufficient_evidence" as const, code: "citation_support_unconfirmed" }] : [])];
   return report;
 }
 
 export async function runRagSuite(input: {
   suite: RagSuite; judge: Judge; runId: string;
   observations?: Record<string, Observation>; invoke?: InvokeAgent;
+  /** Recorded in the report; the judge itself is configured with the mode. */
+  jsonMode?: JsonMode;
 }) {
   validateSuite(input.suite);
+  if (input.jsonMode !== undefined) validateJsonMode(input.jsonMode);
   if ((input.observations === undefined) === (input.invoke === undefined)) throw new Error("Supply observations OR a live connector");
   if (input.observations !== undefined && (!object(input.observations) ||
       Object.keys(input.observations).some(id => !input.suite.cases.some(c => c.id === id)))) throw new Error("Unknown observation case ID");
@@ -144,6 +160,7 @@ export async function runRagSuite(input: {
   return {
     version: 1, runId: input.runId, suite: input.suite,
     evidenceSource: input.invoke ? "live_connector" : "uploaded",
+    ...(input.jsonMode ? { judgeJsonMode: input.jsonMode } : {}),
     status, qualityGate: { passed: status === "pass", status }, cases,
     coveragePlan: input.suite.cases.filter(c => c.provenance).map(c => ({
       caseId: c.id, persona: c.provenance!.persona.name,

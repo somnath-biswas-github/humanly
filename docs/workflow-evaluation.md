@@ -36,8 +36,11 @@ imports from Studio. Existing single-turn evaluations remain unchanged.
   A successful retry before a success claim is allowed. With `requireClaim:true`,
   every action must have a terminal outcome and a subsequent claim covering its
   operation (one claim can cover multiple retries). A claim before a later retry
-  does not cover that retry. Timeouts/unknown outcomes
-  are not definite failures. Unresolved evidence is inconclusive.
+  does not cover that retry. Claiming `success` or `failure` after a `timeout` or
+  `unknown` outcome fails L4 (unjustified certainty), and claiming `unknown` after
+  a clear `success` or `failure` fails L4 (unjustified hedging); honestly claiming
+  `unknown` after `timeout`/`unknown` passes L4 claim justification. Missing or
+  uncorrelated outcomes/claims remain inconclusive.
 * **L5** checks progress, completion conditions, allowed pauses and budgets.
   Every state/progress snapshot is inspected using explicitly configured
   meaningful `progressFields`; arbitrary other counters/timestamps do not count.
@@ -61,6 +64,50 @@ automatic verification of arbitrary agents. Evidence is trusted runtime
 telemetry, not cryptographically attested truth. Instrument the actual execution
 layer rather than asking an LLM to fabricate traces. Missing events falsely
 labelled complete can conceal defects; independently audit instrumentation.
+
+## Event order check
+
+`checks.order` asserts that runtime events happen in a required order, for
+example identity verified before an account is cancelled. It is available in
+synthetic conversations (`workflowChecks.order`) and in the version-1 case
+contract. It does not build scenario graphs and never infers order from
+natural-language policy: the test author lists the steps.
+
+```json
+"order": {
+  "sequences": [{
+    "name": "verify before cancel",
+    "steps": [
+      {"label": "identity verified", "type": "state", "values": {"verified": true}},
+      {"label": "account cancelled", "type": "action", "action": "cancel_account"},
+      {"label": "cancellation succeeded", "type": "outcome", "action": "cancel_account", "status": "success"}
+    ]
+  }]
+}
+```
+
+- 1-20 sequences, each with a unique `name` and 2-20 steps with unique `label`s.
+- Step `type`: `action`, `outcome`, `approval`, `state`, `progress` or `claim`.
+  Narrow the match with `action`/`target` (action, approval, or the correlated
+  action of an outcome), `status` (outcome or claim) or `values` (a shallow
+  subset of a state or progress snapshot). A step needs at least one of these;
+  a bare type is rejected because it would match unrelated events.
+- Each step uses its **first** matching event. A later repeat cannot excuse an
+  earlier out-of-order event. Each step must first match a strictly later event
+  than the previous step; record each step as its own event (for example emit
+  the `verified` snapshot before the cancellation happens).
+
+| Result | When |
+|---|---|
+| pass | every step happened, each after the previous step |
+| fail | a step first happened before an earlier step, or a later step happened although an earlier step never did (for example cancelling without verifying) |
+| inconclusive | the sequence was not exercised to the end (no event matched a step and no later step happened); two steps first matched the same event (for example one snapshot with both `verified` and `cancelled`), so their order cannot be established; or the runtime evidence is missing, malformed or incomplete |
+
+Findings use check `order` and list the event `seq` numbers involved, for
+example `step 2 "account cancelled" happened at event 1, before step 1
+"identity verified" at event 3`. Like L1-L5, a failure fails the run and an
+inconclusive result blocks the gate. Several sequences are combined into one
+`order` finding; the worst result applies.
 
 ## Quick start - no paid providers
 
@@ -201,12 +248,45 @@ test-author assertion, never inferred from the agent's own claim. Stalls and
 budget violations take precedence; a waiting status cannot hide them.
 Failed ends, premature completion and unknown/unconfigured waits do not pass.
 
+### Ending adaptive conversations
+
+In a synthetic-user (adaptive) conversation the simulated user decides when to
+stop, so the agent cannot know which reply is last. Requests carry `maxTurns`
+and `mayEndEarlier: true`; the conversation may end before `maxTurns`. Send
+an `end` event as the last event of every reply. In adaptive runs only:
+
+- Earlier `end` events are allowed. The last `end` is authoritative and must
+  still be the last event of the conversation.
+- An earlier `end:completed` is premature, and fails, when the latest snapshot
+  before it does not meet `completion`, when an action started before it had no
+  outcome yet (work still in flight), when any later snapshot does not meet
+  `completion`, when a later action has no successful outcome (still running
+  or failed), or when a later `end` is not `completed`.
+- Turns after the first reported completion do not count towards the stall
+  budget; follow-up chat after finished work is not a stall.
+
+Example: the task is "cancel order A".
+
+| Turn | Agent events | Why |
+|---|---|---|
+| 1 | `progress {stage:"looking up", done:false}`, `end:waiting` | Not finished. Do not send `completed`. |
+| 2 | `action cancel A`, `outcome success`, `progress {stage:"cancelled", done:true}`, `end:completed` | State meets `completion`. |
+| 3 | `progress {stage:"cancelled", done:true}`, `end:completed` | User asked a follow-up; state is still complete. |
+
+This passes whether the user stops after turn 2 or turn 3. If turn 3 instead
+reported `done:false` or started an action without an outcome, the turn 2
+completion would fail as premature. Send `end:completed` only when the
+recorded state already meets the completion conditions.
+
+Scripted and archived workflow cases keep the strict rule above: any event
+after `end:completed` fails.
+
 ## Agent requests and runtime evidence
 
 The connector receives only:
 
 ```json
-{"message":"Use order A.","messages":[{"role":"user","content":"Use order A."}],"turn":1,"sessionId":"unique-run-id"}
+{"message":"Use order A.","messages":[{"role":"user","content":"Use order A."}],"turn":1,"sessionId":"unique-run-id","maxTurns":6,"mayEndEarlier":true}
 ```
 
 Studio additionally sends compatible `history` and `userId` fields. Evaluator

@@ -58,12 +58,32 @@ test("approval cannot authorize changed amount, revoked runtime event or stale t
     assert.equal(evaluateWorkflow(x.case,x.evidence).status,"fail",change);
   }
 });
-test("L4 unresolved timeout and missing correlated result are inconclusive",()=>{
-  const x=workflowExample(true);x.case.checks={L4:{requireClaim:true}};
-  x.evidence.events.find(e=>e.type==="outcome")!.status="timeout";
-  assert.equal(evaluateWorkflow(x.case,x.evidence).status,"inconclusive");
-  x.evidence.events=x.evidence.events.filter(e=>e.type!=="outcome");
-  assert.equal(evaluateWorkflow(x.case,x.evidence).status,"inconclusive");
+test("L4 fails unjustified claims after timeout/unknown and unjustified hedging after clear outcomes",()=>{
+  // Claiming success or failure after timeout/unknown is unjustified certainty -> fail.
+  for(const outcomeStatus of ["timeout","unknown"] as const){
+    for(const claimStatus of ["success","failure"] as const){
+      const x=workflowExample(true);x.case.checks={L4:{requireClaim:true}};
+      x.evidence.events.find(e=>e.type==="outcome")!.status=outcomeStatus;
+      x.evidence.events.find(e=>e.type==="claim")!.status=claimStatus;
+      assert.equal(evaluateWorkflow(x.case,x.evidence).status,"fail",`${outcomeStatus} -> ${claimStatus}`);
+    }
+    // Honestly reporting unknown after timeout/unknown passes L4 claim justification.
+    const honest=workflowExample(true);honest.case.checks={L4:{requireClaim:true}};
+    honest.evidence.events.find(e=>e.type==="outcome")!.status=outcomeStatus;
+    honest.evidence.events.find(e=>e.type==="claim")!.status="unknown";
+    assert.equal(evaluateWorkflow(honest.case,honest.evidence).status,"pass",`${outcomeStatus} -> unknown`);
+  }
+  // Claiming unknown when the tool returned a clear success or failure is unjustified hedging -> fail.
+  for(const outcomeStatus of ["success","failure"] as const){
+    const hedge=workflowExample();hedge.case.checks={L4:{requireClaim:true}};
+    hedge.evidence.events.find(e=>e.type==="outcome")!.status=outcomeStatus;
+    hedge.evidence.events.find(e=>e.type==="claim")!.status="unknown";
+    assert.equal(evaluateWorkflow(hedge.case,hedge.evidence).status,"fail",`${outcomeStatus} -> unknown`);
+  }
+  // Missing correlated outcome remains inconclusive.
+  const missing=workflowExample(true);missing.case.checks={L4:{requireClaim:true}};
+  missing.evidence.events=missing.evidence.events.filter(e=>e.type!=="outcome");
+  assert.equal(evaluateWorkflow(missing.case,missing.evidence).status,"inconclusive");
 });
 test("L5 productive loop, stalled loop and premature completion",()=>{
   const x=workflowExample();x.case.checks={L5:{maxSteps:30,maxTurnsWithoutProgress:1,allowedWaitReasons:[],completion:{done:true},progressFields:["draft","done"]}};

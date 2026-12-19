@@ -48,6 +48,18 @@ Excerpt existence and reference bounds are validated mechanically. **The semanti
 
 Multiple causes can coexist. Status precedence and existing pass/fail thresholds remain unchanged. A missing observation after an interrupted invocation is not proof of agent factual error. Raw provider exception bodies are not persisted.
 
+Specific codes you may see:
+
+- `citation_support_unconfirmed` (`insufficient_evidence`): text before an inline citation marker such as `[refunds#2]` barely overlaps the cited passage, or matches another retrieved passage much better. The citation resolves to a retrieved chunk, so `citationIdentity` passes, but support is doubtful. A turn that would otherwise pass becomes inconclusive for review; a failing turn stays failed, and a conversation with a definite failure on another turn is still reported as failed. Findings name the better-matching passage.
+- `invalid_observation` (conversation diagnostic with a turn number): the agent's RAG evidence for that turn was malformed. That turn is reported as `observation_not_captured`; later turns still run.
+- `judge_invalid_assessment`: the judge's scores were invalid. `judge_invalid_diagnostics`: scores were valid but its explanatory claim or passage quotations were not. When no passages were retrieved, the judge schema only allows unsupported claims, so it cannot cite passages that do not exist.
+- `judge_http_<status>[_<code>]` and `Model provider returned HTTP <status> (<code>)`: the provider rejected a call. Only the status and the provider's error code are kept. See [rate limits and retries](agent-request-contract.md#model-providers-and-rate-limits).
+
+Goal criteria that ask about grounding are only verifiable when the run records
+retrieval evidence. Without it they are flagged `grounding_unverifiable` and
+the conversation is inconclusive; see
+[judge reliability flags](conversational-testing.md#judge-reliability-flags).
+
 ## Compare a regression
 
 ```sh

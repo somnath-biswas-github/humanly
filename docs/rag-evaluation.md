@@ -61,13 +61,33 @@ RAG_JUDGE_API_KEY=your-provider-key
 RAG_JUDGE_BASE_URL=https://api.openai.com/v1
 RAG_JUDGE_MODEL=gpt-4o
 RAG_JUDGE_ALLOW_PRIVATE=false
+RAG_JUDGE_JSON_MODE=json_schema
 ```
 
 OpenAI is the default protocol target. Provider calls are billed directly to
 your provider account, not through Studio. The adapter uses Chat Completions
 with strict JSON-schema output, temperature 0 and a 5000-token output limit.
-Alternative OpenAI-compatible providers/models must support that contract.
-Compatibility and semantic quality are **not guaranteed for every provider**.
+Alternative OpenAI-compatible providers/models must support that contract, or
+use JSON object mode below. Compatibility and semantic quality are **not
+guaranteed for every provider**.
+
+Some providers, such as DeepSeek, reject strict JSON-schema output and support
+only `response_format: json_object`. Set `RAG_JUDGE_JSON_MODE=json_object` for
+them. The judge then puts the same schema in its instructions and Humanly
+validates every reply locally against that schema; output that does not match is
+reported as `judge_schema_mismatch` and the case is inconclusive, never a pass.
+The default (`json_schema`) never falls back automatically. When a provider
+rejects strict output, the report records `judge_http_<status>_<code>` plus
+`judge_structured_output_unsupported`, and the CLI prints a hint naming the
+setting. Reports record the mode as `judgeJsonMode`. The standalone RAG judge
+makes no repair retries.
+
+```dotenv
+# DeepSeek example
+RAG_JUDGE_BASE_URL=https://api.deepseek.com/v1
+RAG_JUDGE_MODEL=deepseek-chat
+RAG_JUDGE_JSON_MODE=json_object
+```
 
 For a trusted local judge, configure its `/v1` base URL and model and explicitly
 set `RAG_JUDGE_ALLOW_PRIVATE=true`. That flag permits private network destinations,
@@ -183,7 +203,8 @@ For bearer authentication, set `RAG_AGENT_TOKEN` in the CLI environment. For
 deliberate private/local agent testing only, set
 `HUMANLY_ALLOW_PRIVATE_CONNECTORS=true`.
 
-Each case gets a fresh conversation ID. Only this request reaches the agent:
+Each case gets a fresh conversation ID. Only this request reaches the agent
+(all runners are compared in the [agent request contract](agent-request-contract.md)):
 
 ```json
 { "message": "What is the general return window?", "conversationId": "unique-run_case-id", "history": [] }

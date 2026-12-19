@@ -1,16 +1,34 @@
 import { validateConversationDefinition, type ConversationReport } from "./conversation.js";
+import { formatConversationDiagnostics } from "./conversation-diagnostics.js";
+import { formatJudgeFlags } from "./judge-reliability.js";
+import { formatQualityScores } from "./quality-scores.js";
+import { summarizeLatency, turnLatency, type LatencySummary, type TurnLatency } from "./latency.js";
 export type Summary = {
   version:1;runner:"conversation"|"workflow"|"rag";runId:string;status:"pass"|"fail"|"inconclusive";
   configurationKey:string;configuration:unknown;
   metrics:Array<{id:string;revision:string;status:string;score:number|null;exposure:string;reason:string}>;
   usage:{known:boolean;totalTokens:number|null};gateReasons:string[];executed:{conversations:number;turns:number};
+  coverage?: Array<NonNullable<ConversationReport["conversations"][number]["coverage"]>>;
+  /** Informational quality panel per conversation; never a metric, gate reason or comparison input. */
+  qualityScores?: Array<{conversation:number;lines:string[]}>;
+  /** Conversation reports only. Informational; null means not recorded (older report or replay), never zero. */
+  latency?: LatencySummary | null;
 };
-export type Comparison = {comparable:boolean;warnings:string[];changes:Array<{id:string;before:number|null;after:number|null;delta:number|null;beforeStatus?:string;afterStatus?:string;beforeExposure?:string;afterExposure?:string;findingsChanged:boolean}>};
+export type Comparison = {comparable:boolean;warnings:string[];changes:Array<{id:string;before:number|null;after:number|null;delta:number|null;beforeStatus?:string;afterStatus?:string;beforeExposure?:string;afterExposure?:string;findingsChanged:boolean}>;
+  /** Informational response speed for each side; never affects comparability or deltas. */
+  latency?:{before:LatencySummary|null;after:LatencySummary|null}};
 function canonical(v:any):string {
   if(v === undefined)return "null";
   if(Array.isArray(v))return "["+v.map(canonical).join(",")+"]";
   if(v && typeof v === "object")return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
   return JSON.stringify(v);
+}
+/** Recompute from stored per-turn timings so a hand-edited summary field cannot change the figures. */
+export function conversationLatency(report:ConversationReport):LatencySummary|null {
+  const turns=report.conversations.flatMap(r=>Array.isArray(r.latency)?r.latency:[])
+    .map((t:any)=>t&&Number.isSafeInteger(t.turn)?turnLatency(t.turn,t.responseMs,t.firstTokenMs===undefined?undefined:{firstTokenMs:t.firstTokenMs}):undefined)
+    .filter((t):t is TurnLatency=>!!t);
+  return summarizeLatency(turns)??null;
 }
 export function summarizeConversation(report:ConversationReport):Summary {
   if(!report || report.version!==1 || report.kind!=="conversation-report" ||
@@ -22,6 +40,8 @@ export function summarizeConversation(report:ConversationReport):Summary {
   for(const [index,r] of report.conversations.entries()){
     if(!Array.isArray(r.messages)||!Array.isArray(r.assessments))throw new Error("Malformed conversation report");
     if(r.status!=="pass")gateReasons.push(`Conversation ${index+1}: ${r.status}; termination ${r.termination}${r.error?"; execution/evaluation error":""}`);
+    for(const reason of formatConversationDiagnostics(r))gateReasons.push(`Conversation ${index+1}: ${reason}`);
+    for(const flag of formatJudgeFlags(r.judgeFlags))gateReasons.push(`Conversation ${index+1}: judge reliability (not an agent failure): ${flag}`);
     for(const m of r.metricResults??[]){
       metrics.push({id:`${index+1}:${m.metricId}`,revision:m.metricRevision,status:m.status,score:m.score,exposure:m.exposure,reason:m.reason});
       if(m.status!=="pass" && report.definition.executionPlan?.metrics.find(c=>c.id===m.metricId)?.required)
@@ -30,12 +50,19 @@ export function summarizeConversation(report:ConversationReport):Summary {
     for(const a of r.assessments)metrics.push({id:`${index+1}:criterion:${a.id}`,revision:"legacy-1",status:
       a.score>=(report.definition.criteria.find(c=>c.id===a.id)?.minimumScore??100)?"pass":"fail",score:a.score,exposure:"unknown",reason:a.explanation});
     for(const rag of r.ragResults??[])if(rag.report.status!=="pass")gateReasons.push(`RAG turn ${rag.turn}: ${rag.report.status}`);
-    if(r.workflow?.status && r.workflow.status!=="pass")gateReasons.push(`Workflow gate: ${r.workflow.status}`);
+    if(r.workflow?.status && r.workflow.status!=="pass"){
+      gateReasons.push(`Workflow gate: ${r.workflow.status}`);
+      for(const f of r.workflow.findings??[])if(f.status!=="pass")
+        gateReasons.push(`Conversation ${index+1}: workflow ${f.check} ${f.status}: ${f.explanation}${f.eventSeqs?.length?` (events ${f.eventSeqs.join(", ")})`:""}`);
+    }
   }
   const known=Array.isArray(report.usage) && report.usage.every(u=>Number.isSafeInteger(u.totalTokens)&&u.totalTokens>=0) &&
     !report.conversations.some(r=>r.error);
   return {version:1,runner:"conversation",runId:report.runId,status:report.status,configurationKey:canonical(report.definition),
     configuration:structuredClone(report.definition),metrics,gateReasons:[...new Set(gateReasons)],
+    coverage:report.conversations.flatMap(r=>r.coverage?[r.coverage]:[]),
+    latency:conversationLatency(report),
+    ...(report.conversations.some(r=>r.qualityScores)?{qualityScores:report.conversations.flatMap((r,i)=>r.qualityScores?[{conversation:i+1,lines:formatQualityScores(r.qualityScores)}]:[])}:{}),
     usage:{known,totalTokens:known?report.usage.reduce((n,u)=>n+u.totalTokens,0):null},
     executed:{conversations:report.conversations.length,turns:report.conversations.reduce((n,r)=>n+r.messages.filter(m=>m.role==="assistant").length,0)}};
 }
@@ -53,7 +80,8 @@ export function compareSummaries(a:Summary,b:Summary):Comparison {
   });
   const comparable=!warnings.length;
   if(comparable)for(const c of changes)if(c.before!==null&&c.after!==null)c.delta=c.after-c.before;
-  return {comparable,warnings:[...new Set(warnings)],changes};
+  return {comparable,warnings:[...new Set(warnings)],changes,
+    ...(a.latency!==undefined||b.latency!==undefined?{latency:{before:a.latency??null,after:b.latency??null}}:{})};
 }
 /** Adapt persisted OSS report shapes without re-running their evaluators. */
 export function summarizeReport(report:any):Summary {
@@ -105,5 +133,9 @@ export function safeSummary(summary:Summary) {
     findings:summary.metrics.map(m=>({status:status(m.status),score:typeof m.score==="number"&&Number.isFinite(m.score)?m.score:null,
       exposure:["exercised","limited","not_exercised","unknown"].includes(m.exposure)?m.exposure:"unknown"})),
     gate:{passed:summary.status==="pass",blockedConditions:summary.gateReasons.length},
+    ...(summary.latency!==undefined?{latency:summary.latency?{timedTurns:count(summary.latency.timedTurns),
+      responseP50Ms:count(summary.latency.response.p50Ms),responseP95Ms:count(summary.latency.response.p95Ms),
+      firstTokenP50Ms:count(summary.latency.firstToken?.p50Ms),firstTokenP95Ms:count(summary.latency.firstToken?.p95Ms),
+      informational:true}:null}:{}),
     omitted:["runId","configuration","metric IDs","free-text reasons","transcripts","runtime arguments","retrieval passages"]};
 }

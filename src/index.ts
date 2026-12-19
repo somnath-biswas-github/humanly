@@ -10,6 +10,7 @@ import {
   postJsonToConnector,
   resolveConnectorTarget,
 } from "./connector-http.js";
+import { withAgentTiming } from "./latency.js";
 import { migrate, pool, closeDb } from "./db.js";
 import { evaluateAgentResponse } from "./evaluator.js";
 import { evaluateWorkflow, runWorkflow, validateWorkflowCase } from "./workflow.js";
@@ -312,7 +313,7 @@ app.post("/v1/conversation/runs", requireApiKey("runs:write"), conversationRunHa
       const response=await postJsonToConnector({endpointUrl:connector.endpoint_url,headers,body:JSON.stringify(request),
         timeoutMs:Math.min(connector.timeout_ms,120000),allowPrivate:process.env.HUMANLY_ALLOW_PRIVATE_CONNECTORS==="true"});
       if(!response.ok)throw new Error("Agent request failed");
-      return JSON.parse(response.body);
+      return withAgentTiming(JSON.parse(response.body),response.firstChunkMs);
     };
   },
   save:async report=>{

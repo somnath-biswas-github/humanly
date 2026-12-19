@@ -33,7 +33,8 @@ export type JudgeResult = {
 };
 export type Judge = (input: JudgeInput) => Promise<JudgeResult>;
 export class RagJudgeError extends Error {
-  constructor(public readonly code: string, public readonly usage?: JudgeResult["usage"]) {
+  /** detail is an extra fixed code, e.g. judge_structured_output_unsupported; never provider text. */
+  constructor(public readonly code: string, public readonly usage?: JudgeResult["usage"], public readonly detail?: string) {
     super(code);
   }
 }

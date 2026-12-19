@@ -47,7 +47,11 @@ your agent, not a restriction to endpoint smoke tests. Synthetic users react
 to your agent using a persona and scenario you configure.
 
 Live simulation and semantic judging use your own model provider and can incur
-provider costs. Full RAG checks need actual retrieved passages/citations and
+provider costs. Each judged conversation also gets informational quality
+scores (helpfulness, recovery after correction, coherence, tone; 1-5 with a
+reason) from one extra model call; they never change pass or fail, the free
+pre-flight shows the cost, and `"qualityScores": false` switches them off.
+Full RAG checks need actual retrieved passages/citations and
 independently authored reference evidence; answer text alone cannot establish
 retrieval quality or groundedness. Docker is optional for the standalone CLI.
 
@@ -87,7 +91,7 @@ npm run --silent conversation -- example > conversation.json
 npm run conversation -- run conversation.json https://your-agent.example/chat report.json
 ```
 
-The demo and starter are available in the public source and GitHub prerelease.
+The demo and starter are available in the public source and [GitHub prerelease](https://github.com/somnath-biswas-github/humanly/releases/tag/v0.1.1-oss.0).
 No npm registry publication is required. For the persistent REST API, use the
 [Docker quick start](docs/quickstart.mdx); CLI evaluations need no database.
 
@@ -98,7 +102,15 @@ graph to the HTTP connector and includes credential-free verification, a live
 provider path, reports and a copyable CI gate. Exit codes are **0 pass, 1 fail,
 2 inconclusive/configuration/error**. Only 0 permits deployment.
 
-Agent requests include `message`, `history`, `conversationId` and `turn`.
+Agent requests include `message`, `history`, `messages`, `conversationId`,
+`sessionId` and `turn`; see the [agent request contract](docs/agent-request-contract.md)
+and its free pre-flight check.
+Reports also show each agent reply's time and p50/p95 response speed (plus
+time to first token for streamed replies). This is informational and never
+changes pass/fail; see [response speed](docs/conversational-testing.md#response-speed-informational).
+Workflow checks can also require steps to happen in order (for example, verify
+identity before cancelling an account); see the
+[event order check](docs/workflow-evaluation.md#event-order-check).
 Return JSON with `reply` and, for configured workflow checks, actual `workflow`
 runtime evidence. Never fabricate evidence from generated prose.
 See the [connector guide](docs/guides/agent-connector-setup.mdx).

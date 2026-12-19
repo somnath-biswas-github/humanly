@@ -1,4 +1,4 @@
-# Conversational RAG evidence and goal context — 15 November 2026
+# Conversational RAG evidence and goal context - 15 November 2026
 
 ## Changes
 

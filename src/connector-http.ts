@@ -30,6 +30,11 @@ export type ConnectorHttpResponse = {
   status: number;
   ok: boolean;
   body: string;
+  /**
+   * Milliseconds from the start of the call until the first body bytes arrived. Set only when the
+   * reply was streamed: chunked transfer without Content-Length, received in more than one chunk.
+   */
+  firstChunkMs?: number;
 };
 
 function normalizedHostname(hostname: string): string {
@@ -187,6 +192,7 @@ export async function resolveConnectorTarget(
 export async function postJsonToConnector(
   options: ConnectorRequestOptions,
 ): Promise<ConnectorHttpResponse> {
+  const startedAt = performance.now();
   const target = await resolveConnectorTarget(
     options.endpointUrl,
     options.allowPrivate,
@@ -225,8 +231,10 @@ export async function postJsonToConnector(
     }, (response) => {
       const chunks: Buffer[] = [];
       let receivedBytes = 0;
+      let firstChunkAt: number | undefined;
 
       response.on("data", (chunk: Buffer) => {
+        firstChunkAt ??= performance.now();
         receivedBytes += chunk.length;
         if (receivedBytes > maxResponseBytes) {
           finish(() => reject(new Error(
@@ -240,10 +248,14 @@ export async function postJsonToConnector(
       });
       response.on("end", () => finish(() => {
         const status = response.statusCode ?? 0;
+        const streamed = firstChunkAt !== undefined && chunks.length > 1 &&
+          response.headers["content-length"] === undefined &&
+          /\bchunked\b/i.test(String(response.headers["transfer-encoding"] ?? ""));
         resolve({
           status,
           ok: status >= 200 && status < 300,
           body: Buffer.concat(chunks).toString("utf8"),
+          ...(streamed ? { firstChunkMs: Math.round(firstChunkAt! - startedAt) } : {}),
         });
       }));
       response.on("error", (requestError) => finish(() => reject(requestError)));

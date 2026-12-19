@@ -13,7 +13,7 @@ import {conversationExample} from "./conversation.js";
 const exec=promisify(execFile);
 test("CLI live synthetic run, replay and script export use local fixtures only",async()=>{
   const folder=await mkdtemp(join(tmpdir(),"humanly-conversation-"));
-  let agentCalls=0,simulations=0;let rejectJudge=false;
+   let agentCalls=0,simulations=0;let rejectJudge=false,invalidEvidence=false,earlyStop=false;
   const server=createServer(async(req,res)=>{
     let raw="";for await(const chunk of req)raw+=chunk;
     const input=JSON.parse(raw);
@@ -26,8 +26,18 @@ test("CLI live synthetic run, replay and script export use local fixtures only",
     let output;
     if(content.purpose==="simulate"){
       simulations++;assert.equal("criteria" in content,false);
-      output={done:content.messages.length>0,message:content.messages.length?"":"Can I return this?"};
-    }else output={assessments:content.criteria.map((c:any)=>({id:c.id,score:rejectJudge?0:100,explanation:"Local fixture.",quote:"Contact support."}))};
+       const done=earlyStop||(!content.exactTurns&&content.messages.length>0);
+       output={done,message:done?"":"Can I return this?"};
+     }else if(content.purpose==="quality"){
+       assert.equal("criteria" in content,false);
+       const s={applicable:true,score:4,reason:"Local fixture reason."};
+       output={scores:{helpfulness:s,correction_recovery:{applicable:false,score:0,reason:"No correction happened."},coherence:s,tone:s}};
+     }else {
+       assert.equal(content.evidenceSources[1].role,"assistant");
+       assert.equal(content.evidenceSources[1].spans[0].quote,"Contact support.");
+       output={assessments:content.criteria.map((c:any)=>({id:c.id,score:rejectJudge?0:100,explanation:"Local fixture.",
+         evidenceRefs:[{messageIndex:invalidEvidence?1:2,spanIndex:1}]}))};
+     }
     res.end(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify(output)}}],
       usage:{prompt_tokens:2,completion_tokens:2,total_tokens:4}}));
   });
@@ -54,6 +64,26 @@ test("CLI live synthetic run, replay and script export use local fixtures only",
     rejectJudge=true;
     await assert.rejects(run(["run",definition,base+"/agent",report]),(e:any)=>e.code===1);
     assert.equal(JSON.parse(await readFile(report,"utf8")).status,"fail");
+     rejectJudge=false;invalidEvidence=true;
+     await assert.rejects(run(["run",definition,base+"/agent",report]),(e:any)=>
+       e.code===2 && /wrong_speaker/.test(e.stdout) && !/Contact support/.test(e.stdout));
+     assert.match((await run(["inspect",report])).stdout,/wrong_speaker/);
+     assert.equal(JSON.parse(await readFile(report,"utf8")).qualityGate.passed,false);
+     invalidEvidence=false;
+     const exact=conversationExample();exact.config.exactTurns=2;
+     await writeFile(definition,JSON.stringify(exact));
+     const before=agentCalls;
+     const exactOutput=await run(["run",definition,base+"/agent",report]);
+     assert.equal(agentCalls-before,2);assert.match(exactOutput.stdout,/"actualTurns": 2/);
+     // Two simulations, one judge call and one informational quality-score call.
+     const exactReport=JSON.parse(await readFile(report,"utf8"));
+     assert.equal(exactReport.modelCalls,4);assert.equal(exactReport.status,"pass");
+     assert.equal(exactReport.conversations[0].qualityScores.status,"scored");
+     assert.match(exactOutput.stdout,/"qualityScoresInformational"/);assert.match(exactOutput.stdout,/Helpfulness: 4\/5/);
+     assert.match(exactOutput.stdout,/Recovery after correction: not applicable/);
+     earlyStop=true;
+     await assert.rejects(run(["run",definition,base+"/agent",report]),(e:any)=>e.code===2 && /early_completion/.test(e.stdout));
+     assert.equal(agentCalls-before,2);
     await writeFile(definition,"{}");
     await assert.rejects(run(["run",definition,base+"/agent",report]),(e:any)=>e.code===2);
   }finally{server.close();await rm(folder,{recursive:true,force:true});}

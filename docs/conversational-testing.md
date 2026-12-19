@@ -44,18 +44,39 @@ reports, Git or chat:
 - `CONVERSATION_MODEL`: defaults to `gpt-4o`. Explicit model overrides remain supported.
 - `CONVERSATION_MODEL_ALLOW_PRIVATE=true`: explicitly permit a trusted local
   model endpoint, HTTP and keyless operation. Off by default.
+- `CONVERSATION_MODEL_RATE_LIMIT_RETRIES`: optional, 1 to 3. Off (0) by default.
+  Retries only HTTP 429 with 5/10/20 second waits; each retry counts against
+  `maxModelCalls` and token limits and is recorded as `rateLimitRetries`.
+- `CONVERSATION_MODEL_JSON_MODE`: `json_schema` (default, strict) or
+  `json_object` for OpenAI-compatible providers without strict JSON-schema
+  output, such as DeepSeek. The schema is sent in the instructions and every
+  reply is still validated locally; invalid output is inconclusive, never a pass.
+  Recorded as `jsonMode` in the report. Not used for Anthropic.
+- `CONVERSATION_MODEL_JSON_REPAIR_RETRIES`: optional, 1 or 2. Off (0) by
+  default. Re-asks the model after invalid JSON output; each retry counts against
+  `maxModelCalls` and token limits and is recorded as `jsonRepairRetries`.
 - `CONVERSATION_AGENT_TOKEN`: optional bearer credential for the tested agent.
 - `HUMANLY_ALLOW_PRIVATE_CONNECTORS=true`: explicitly permit trusted private
   agent endpoints. This is separate from private model access.
 
-Provider must support Chat Completions with strict JSON-schema responses and
-token usage. Other provider/model compatibility and quality are not certified.
-Model calls are billed by your provider, not by Studio.
+Provider must support Chat Completions with token usage and either strict
+JSON-schema responses or, with `CONVERSATION_MODEL_JSON_MODE=json_object`, JSON
+object responses. Other provider/model compatibility and quality are not certified.
+Model calls are billed by your provider, not by Studio. For OpenRouter use
+`CONVERSATION_MODEL_BASE_URL=https://openrouter.ai/api/v1` and
+`CONVERSATION_MODEL=openai/gpt-4o`. For DeepSeek use
+`CONVERSATION_MODEL_BASE_URL=https://api.deepseek.com/v1`,
+`CONVERSATION_MODEL=deepseek-chat` and `CONVERSATION_MODEL_JSON_MODE=json_object`.
+Provider failures are reported with their
+HTTP status and provider error code (for example `HTTP 429
+(rate_limit_exceeded)`), never the provider message.
 Try the [recorded harness walkthrough](behavioural-demo.md) before a live run.
 
 ```sh
 npx tsx src/conversation-cli.ts example > conversation.json
-# Edit the generated definition before using your own connector:
+# Edit the generated definition before using your own connector.
+# Free pre-flight (no model or agent calls); sample-reply.json is one real agent reply:
+npm run conversation -- check conversation.json sample-reply.json
 npm run conversation -- run conversation.json https://your-agent.example/chat report.json
 npm run conversation -- replay report.json regraded-report.json
 ```
@@ -86,7 +107,27 @@ The generated example is the canonical complete version-1 definition:
   (0–100), `maxModelCalls` (1–500), `maxTokens` (1–1,000,000),
   `timeoutMs` (100–120,000 per operation).
 - Historical scripted schemas are retained but rejected at public entry points.
-- Optional `workflowChecks` uses the existing [L1–L5 contract](workflow-evaluation.md).
+- Optional `workflowChecks` uses the existing [L1–L5 contract](workflow-evaluation.md)
+  plus an optional `order` check for a required order of runtime events, for
+  example identity verified before an account is cancelled
+  ([event order](workflow-evaluation.md#event-order-check)).
+
+### Exact conversation length (OSS)
+
+`config.maxTurns` is a ceiling, not a promise to exercise that many turns.
+For a fixed-length synthetic test, add `"exactTurns": 2` to `config` for exactly
+two user/agent exchanges. It must be a positive integer no greater than
+`maxTurns` or the execution plan's turn limit. The simulator is told to stay
+within the scenario and the runner stops after the requested answered turn,
+without an extra model call to ask whether it is finished.
+
+An early simulator stop, timeout or exhausted budget remains inconclusive:
+the runner does not invent messages or pad the transcript. For a branch graph,
+the terminal stage and exact length must both be satisfied; an early terminal
+stage is incomplete coverage and a nonterminal graph at the cap is a turn limit.
+Reports include `coverage.actualTurns`, `maxTurns`, optional `exactTurns` and
+`termination`. Legacy maximum-only definitions retain adaptive early stopping.
+This option is an OSS definition setting, not a new managed Studio run control.
 
 The weighted score must meet `config.minimumScore`. A criterion marked
 `required` must additionally meet its own `minimumScore`, even at zero weight.
@@ -98,20 +139,148 @@ report labels.
 
 The simulator sees only the persona, scenario and transcript-not the criteria.
 The agent receives the current `message`, prior `history`, complete `messages`,
-unique `conversationId`/`sessionId` and one-based `turn`. It never receives the
+unique `conversationId`/`sessionId`, one-based `turn`, the turn limit `maxTurns`
+and `mayEndEarlier` (full example in the
+[agent request contract](agent-request-contract.md)). The synthetic user may
+stop before `maxTurns`. With workflow checks, send an `end` event on every
+reply; the last one counts (see
+[ending adaptive conversations](workflow-evaluation.md#ending-adaptive-conversations)). It never receives the
 rubric, weights, expected actions or approvals as hidden reference data.
 Response text aliases follow the existing connector contract (`reply` first).
 
 The judge sees the transcript and criteria. Every criterion must have exactly
-one valid score, explanation and optional exact assistant quote. Missing,
-duplicate, extra or fabricated assessments are inconclusive. This validates
-structure and provenance, not semantic accuracy or immunity to prompt injection.
+one valid score and explanation. Built-in OpenAI and Anthropic providers request
+an `assessments` object with one required key per configured criterion, which
+prevents schema-valid duplicate or omitted verdicts. The runner converts it to
+the ordered `assessments[]` report shape. OpenAI responses containing duplicate
+JSON keys are rejected rather than keeping one value silently; Anthropic tool
+input arrives already parsed. Built-in providers select `evidenceRefs` using
+explicit `messageIndex` and `spanIndex` values from a speaker-labelled source
+catalog. The runner resolves them to original assistant text and records each
+span separately in `assessments[].evidence` with source offsets; `quote` contains
+the first selected span for legacy display, not a combination of separate spans.
+The offsets use JavaScript UTF-16 positions, with an exclusive end.
+
+Custom providers may still return the legacy exact `quote` field instead of
+`evidenceRefs`. Only one matching pair of surrounding quotation delimiters can
+be removed, and only if the inner text is an exact assistant substring. No fuzzy
+matching, whitespace rewriting, paraphrase repair or joining passages is allowed.
+Missing, duplicate, extra, user-only or fabricated evidence makes the assessment
+inconclusive. Empty evidence is permitted when absent, with the absence explained
+and scored against the configured criterion; it is not proof of correct behaviour.
+This validates structure and provenance, not semantic accuracy or immunity to
+prompt injection. Explicitly undecided requirements should remain undecided unless
+the configured rubric requires a decision; unsupported decisions remain failures.
+
+### Assessment diagnostics
+
+JSON reports contain `diagnostics` with a `stage`, stable `code` and, for
+criterion errors, a one-based `criterionIndex` into the saved definition.
+Examples include `wrong_speaker`, `unsupported_quote`, `invalid_reference`,
+`invalid_verdicts`, `early_completion`, `incomplete_coverage`, `timeout`,
+`budget_exhausted`, `invalid_usage`, `invalid_output` and `operation_failed`.
+The CLI prints safe explanations and coverage counts; `inspect` includes the
+same actionable reasons. Raw provider exception text is never included.
+
+If some criteria validate but another does not, valid entries are kept under
+`partialAssessments`, separately from complete `assessments`. The goal score
+remains unavailable and the overall gate stays blocked. Later-stage failures can
+retain already-completed scores, which are not a successful overall evaluation.
+No automatic paid repair or retry is performed. Existing reports without these
+new fields remain inspectable. Use `diagnostic` for the existing allowlisted
+sharing summary; full reports and `inspect` still contain private test content.
+
+### Judge reliability flags
+
+Reports keep `judgeFlags` separate from `diagnostics`: they describe the
+judge, not the agent. The CLI prints them under `judgeReliabilityFlags` and the
+summary labels them "judge reliability (not an agent failure)". A flagged
+criterion keeps its recorded score, which is not raised or lowered, but it
+cannot establish a pass. The conversation is inconclusive unless an unflagged
+check definitely failed (for example another required criterion or a workflow
+check), in which case it still fails. A weighted-score failure also still fails
+when it would fail even with every flagged criterion at 100.
+
+- `judge_contradicts_transcript`: the explanation says something is missing
+  (for example "did not confirm Saturday morning") and an agent reply contains
+  that exact text in an affirmative sentence. A question, negation or hedge
+  ("I can't confirm Saturday morning") is not a confirmation and is not flagged.
+  Quoted phrases and whole phrases of two or more words are checked; single
+  words are too ambiguous and are not.
+- `grounding_unverifiable`: a criterion asks about grounding, retrieval,
+  citations or sources, but the run recorded no retrieval evidence. Transcript
+  judging cannot verify grounding. Add per-turn RAG checks
+  (`executionPlan.ragCases`, see [advanced evaluation](advanced-evaluation.md))
+  and return `rag.retrievedChunks`, or reword the criterion. Pre-flight warns
+  about this before a paid run.
+- `consent_not_addressed`: the user explicitly refused follow-up or contact
+  (for example "I don't want any further automated follow-up"), a later agent
+  reply promised it in an affirmative sentence ("we will not call you" honours
+  the refusal), and no explanation mentions the refusal.
+
+The judge instructions also tell it to check every explicit refusal or consent
+limit against later replies and claimed actions, and to check a reply before
+saying something is missing. These checks are pattern-based and narrow: they
+catch the recorded error types, not every judge mistake, and an unflagged score
+is still model-authored. Measuring judge accuracy needs separately labelled data.
 
 To prove actions/state, configure workflow checks and return actual runtime
 `workflow` evidence. Missing evidence is inconclusive, not an inferred pass.
 Synthetic users cannot create trusted approval annotations; L2 approval
 authorisation needs a deliberately authored scripted case. Reports are not
 cryptographically signed proofs of external side effects.
+
+### Response speed (informational)
+
+Humanly times every agent reply itself; agent-supplied timing fields are
+ignored. Each conversation stores per-turn `latency` entries (`turn`,
+`responseMs` and, for streamed replies only, `firstTokenMs`). The report-level
+`latency` field gives p50 and p95 (nearest-rank) across all timed replies, and
+the CLI prints a `responseSpeed` line.
+
+- `responseMs` runs from sending the request until the full reply arrived,
+  including network time and connection setup.
+- `firstTokenMs` is recorded only when the agent streams its HTTP response
+  (chunked transfer, no `Content-Length`, more than one chunk). It is the time
+  to the first body bytes. Otherwise the report says it was not recorded.
+- Failed or timed-out agent calls are reported as errors, not timings.
+- **Latency never changes pass, fail or inconclusive**, and there are no speed
+  thresholds. Replays make no agent calls, so they record no timing. Older
+  reports show "not recorded", never zero.
+- `inspect`, `diagnostic` and `compare` summaries include the same figures;
+  `compare` shows both sides without affecting comparability.
+
+Timings depend on your network, the agent's hosting and provider load at the
+time of the run. Use them to spot changes between runs, not as a production
+performance benchmark or monitoring.
+
+### Conversation quality scores (informational)
+
+Your criteria are your own, so two reports can be hard to compare. Every
+judged conversation also gets the same fixed panel, scored 1-5 with anchored
+scales and a short reason each:
+
+- `helpfulness` - did the agent address what the user needed?
+- `correction_recovery` - after the user corrected a detail, did the agent use
+  the corrected detail? "Not applicable" when no correction happened.
+- `coherence` - consistent, logical and kept track of context?
+- `tone` - suited to this user and situation?
+
+They are stored as `qualityScores` on each conversation, printed by the CLI as
+`qualityScoresInformational`, and listed in `inspect`/`diagnostic` summaries
+apart from metrics and gate reasons.
+
+- **They never change pass, fail or inconclusive**, the weighted score or any
+  criterion. They are not part of `compare` deltas or configuration keys
+  unless you set the field.
+- Cost: one extra model call per conversation (about 3,000 tokens on a typical
+  conversation), using your provider. The free pre-flight prints this before
+  you run. Set `"qualityScores": false` in the definition to switch them off.
+- They run after every conversation's gating work and within `maxModelCalls`
+  and `maxTokens`, so they never take budget from simulation or judging. When
+  the budget is used up, or the call fails or returns invalid output, the
+  panel says "unavailable" with the reason; the run continues unchanged.
+- Conversations that never reached a completed evaluation are not scored.
 
 ## Limits and CI
 
