@@ -73,6 +73,7 @@ synthetic conversations (`workflowChecks.order`) and in the version-1 case
 contract. It does not build scenario graphs and never infers order from
 natural-language policy: the test author lists the steps.
 
+<!-- check-links: json-fragment -->
 ```json
 "order": {
   "sequences": [{
